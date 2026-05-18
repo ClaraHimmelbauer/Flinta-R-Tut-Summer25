@@ -21,29 +21,29 @@ parallel_on <- function(cores = parallel::detectCores()) {
   
   if (.is_linux) {
     plan(multicore, workers = cores)
-    message("Parallelisierung aktiv: multicore (Linux/WSL2) mit ", cores, " Kernen.")
+    message("Parallelization activ: multicore (Linux/WSL2) with ", cores, " cores.")
   } else if (.is_windows) {
     plan(multisession, workers = cores)
-    message("Parallelisierung aktiv: multisession (Windows) mit ", cores, " Kernen.")
+    message("Parallelization activ: multisession (Windows) with ", cores, " cores.")
   } else {
     plan(multisession, workers = cores)
-    message("Parallelisierung aktiv: multisession (unknown OS) mit ", cores, " Kernen.")
+    message("Parallelization activ: multisession (unknown OS) with ", cores, " cores.")
   }
 }
 
 # Function: Disable parallelization
 parallel_off <- function() {
   plan(sequential)
-  message("Parallelisierung deaktiviert (sequential).")
+  message("Parallelization deactivated (sequential).")
 }
 
 # Function: Status anzeigen
 parallel_status <- function() {
-  cat("Aktueller Parallel-Plan:\n")
+  cat("Current Parallel Plan:\n")
   print(plan())
 }
 
-# Default RNG-safe future_map wrapper (optional, aber sehr nützlich)
+# Default RNG-safe future_map wrapper (optional, but very useful)
 future_map_safe <- function(.x, .f, ...) {
   future_map(.x, .f, ..., .options = furrr_options(seed = TRUE))
 }
@@ -146,52 +146,106 @@ line_col <- "grey20"
 
 for (v in names) {
   
+  # Set current loop variable
   var <- v
-  is_num <- is.numeric(silc[[var]])
+  
+  # Drop missing values for the target variable to ensure clean plotting
+  plot_data <- silc %>%
+    filter(!is.na(.data[[var]]))
+  
+  # Determine variable type for conditional plotting logic
+  is_num <- is.numeric(plot_data[[var]])
   
   if (is_num) {
-    # ---------------- NUMERIC ----------------
-    cor_val <- cor(silc[[var]], silc$netinc_20, use = "complete.obs")
     
-    p <- ggplot(silc, aes(x = .data[[var]], y = netinc_20)) +
-      geom_point(aes(size = pweight), color = "grey40", alpha = 0.35) + # 
-      geom_smooth(color = "#3366BB") +
-      scale_size_continuous(guide = "none") + # no size legend
-      labs(
-        title = paste0("Correlation: ", var, " vs income"),
-        subtitle = paste0("Cor: ", round(cor_val, 3)),
-        x = var,
-        y = "Income vingtile"
+    # -------------------------------------------------------------------------
+    # NUMERIC VARIABLES: SCATTERPLOT WITH TRENDLINE
+    # -------------------------------------------------------------------------
+    
+    # Calculate Pearson correlation coefficient using pairwise complete observations
+    cor_val <- cor(
+      plot_data[[var]],
+      plot_data$netinc_20,
+      use = "complete.obs"
+    )
+    
+    # Generate scatterplot with a generalized additive model (GAM) smooth line
+    p <- ggplot(
+      plot_data,
+      aes(
+        x = .data[[var]],
+        y = netinc_20
+      )
+    ) +
+      # Scale point sizes by sample survey weights (pweight)
+      geom_point(
+        aes(size = pweight),
+        color = "grey40",
+        alpha = 0.35
       ) +
-      theme_minimal(base_size = 14)
+      # Explicitly specify GAM method and formula to stabilize discrete numbers
+      geom_smooth(
+        method = "gam",
+        formula = y ~ s(x, bs = "cs"),
+        color = "#3366BB"
+      ) +
+      # Hide the size legend to keep the visualization clean
+      scale_size_continuous(
+        guide = "none"
+      ) +
+      # Dynamic academic labeling
+      labs(
+        title = paste0("Correlation: ", var, " vs Income"),
+        subtitle = paste0("Pearson Correlation Coeff.: ", round(cor_val, 3)),
+        x = var,
+        y = "Income Vingtile"
+      ) +
+      theme_minimal(base_size = 14) +
+      theme(
+        plot.title = element_text(face = "bold")
+      )
     
     print(p)
     
-    
   } else {
-    # ---------------- CATEGORICAL: VIOLIN + BOXPLOT ----------------
     
-    # Farben: sex bekommt spezielle Farben, Rest skyblue2
+    # -------------------------------------------------------------------------
+    # CATEGORICAL VARIABLES: WEIGHTED VIOLIN & STANDARD BOXPLOT
+    # -------------------------------------------------------------------------
+    
+    # Apply dynamic color scaling based on the factor variable type
     if (var == "sex") {
-      fill_scale <- scale_fill_manual(values = color_sex)
-    } else {
-      # Wiederhole skyblue2 so oft wie Levels vorhanden
       fill_scale <- scale_fill_manual(
-        values = rep(color_default, length(levels(silc[[var]])))
+        values = color_sex,
+        na.translate = FALSE
+      )
+    } else {
+      # Determine the number of active factor levels after dropping empty ones
+      n_levels <- length(levels(droplevels(plot_data[[var]])))
+      
+      fill_scale <- scale_fill_manual(
+        values = rep(color_default, n_levels),
+        na.translate = FALSE
       )
     }
     
-    p <- ggplot(silc, aes(
-      x = netinc_20,
-      y = .data[[var]],
-      weight = pweight,
-      fill = .data[[var]]
-    )) +
+    # Generate conditional distribution plot
+    p <- ggplot(
+      plot_data,
+      aes(
+        x = netinc_20,
+        y = droplevels(.data[[var]]),
+        fill = droplevels(.data[[var]])
+      )
+    ) +
+      # Map survey weights strictly within geom_violin for density curves
       geom_violin(
+        aes(weight = pweight),
         alpha = 0.35,
         color = NA,
-        trim = FALSE # show full range  
+        trim = FALSE
       ) +
+      # Standard boxplot to showcase the distribution of your pre-weighted vingtiles
       geom_boxplot(
         width = 0.12,
         color = line_col,
@@ -200,9 +254,9 @@ for (v in names) {
       ) +
       fill_scale +
       labs(
-        title = paste0("Weighted distribution of income by ", var),
-        subtitle = "Weighted violin + boxplot",
-        x = "Income vingtile",
+        title = paste0("Weighted Distribution of Income by ", var),
+        subtitle = "Weighted violin plot overlaid with boxplot (Vingtiles)",
+        x = "Income Vingtile",
         y = var
       ) +
       theme_minimal(base_size = 14) +
@@ -211,59 +265,63 @@ for (v in names) {
         plot.title = element_text(face = "bold")
       )
     
-    print(p)
+print(p)
   }
 }
-
 
 # --------------------------------------------------------------
 # EXAMPLE 1: Numerical variable: "age"
 # --------------------------------------------------------------
 
-# 1. Check if age is numeric
-is.numeric(silc$age)
+# 1. Create a clean dataset for age
+plot_data_age <- silc %>%
+  filter(!is.na(age))
+
+# 2. Check if age is numeric
+is.numeric(plot_data_age$age)
 # TRUE
 
-# 2. Weighted correlation
-cor_age <- cor(silc$age, silc$netinc_20, use = "complete.obs")
+# 3. Calculate Pearson correlation coefficient
+cor_age <- cor(
+  plot_data_age$age,
+  plot_data_age$netinc_20,
+  use = "complete.obs"
+)
 
-# 3. Create plot identical to loop style
+# 4. Create plot identical to the loop style
 p_age <- ggplot(
-  silc,
+  plot_data_age,
   aes(
     x = age,
     y = netinc_20
   )
 ) +
-  # weighted scatterpoints
   geom_point(
-    aes(size = pweight),     # weighted point size
+    aes(size = pweight),
     color = "grey40",
     alpha = 0.35
   ) +
-  
-  # smooth (unweighted)
   geom_smooth(
-    color = "#3366BB"       
+    method = "gam",
+    formula = y ~ s(x, bs = "cs"),
+    color = "#3366BB"
   ) +
-  
-  scale_size_continuous(guide = "none") +  # no size legend
-  
+  scale_size_continuous(
+    guide = "none"
+  ) +
   labs(
-    title = "Correlation: age vs income",
-    subtitle = paste0("Cor: ", round(cor_age, 3)),
-    x = "Age",
-    y = "Income vingtile"
+    title = "Correlation: age vs Income",
+    subtitle = paste0("Pearson Correlation Coeff.: ", round(cor_age, 3)),
+    x = "age",
+    y = "Income Vingtile"
   ) +
-  
   theme_minimal(base_size = 14) +
   theme(
     plot.title = element_text(face = "bold")
   )
 
-# 4. Show the plot
+# 5. Show the plot
 p_age
-
 
 # DEFINE ADDITIONAL VARS ----------------------------------
 # DATA WRANGLING #2 ---------------------------------------
