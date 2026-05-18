@@ -202,7 +202,7 @@ data <- left_join(silc_new2, silc_hh_new,
 data <- left_join(silc_new2, silc_hh_new,
                   by = c("year" = "year", 
                          "country" = "country",
-                         "hid" = "Hid"))
+                         "hid" = "hid"))
 
 # export
 saveRDS(data, "data/silc_all.RDS")
