@@ -2,6 +2,58 @@
 # clean workspace
 rm(list = ls()); gc()
 
+# ============================
+# PARALLEL TOOLKIT FOR R
+# ============================
+
+library(future)
+library(furrr)
+
+options(parallelly.forked.run = TRUE)
+
+
+# Detect OS
+.is_windows <- grepl("windows", tolower(Sys.info()[["sysname"]]))
+.is_linux   <- grepl("linux", tolower(Sys.info()[["sysname"]]))
+
+# Function: Activate parallelization
+parallel_on <- function(cores = parallel::detectCores()) {
+  
+  if (.is_linux) {
+    plan(multicore, workers = cores)
+    message("Parallelisierung aktiv: multicore (Linux/WSL2) mit ", cores, " Kernen.")
+  } else if (.is_windows) {
+    plan(multisession, workers = cores)
+    message("Parallelisierung aktiv: multisession (Windows) mit ", cores, " Kernen.")
+  } else {
+    plan(multisession, workers = cores)
+    message("Parallelisierung aktiv: multisession (unknown OS) mit ", cores, " Kernen.")
+  }
+}
+
+# Function: Disable parallelization
+parallel_off <- function() {
+  plan(sequential)
+  message("Parallelisierung deaktiviert (sequential).")
+}
+
+# Function: Status anzeigen
+parallel_status <- function() {
+  cat("Aktueller Parallel-Plan:\n")
+  print(plan())
+}
+
+# Default RNG-safe future_map wrapper (optional, aber sehr nützlich)
+future_map_safe <- function(.x, .f, ...) {
+  future_map(.x, .f, ..., .options = furrr_options(seed = TRUE))
+}
+
+parallel_on()
+parallel_status()
+#parallel_off()
+
+
+
 # packages
 packages <- c("tidyverse", "lmtest", "haven", "ggridges", "broom", "boot", "survey", "spatstat", "convey")
 # sapply(packages, install.packages, character.only = T)
@@ -389,7 +441,6 @@ lmtest::bptest(ols4)
 
 # yes, heteroskedasticity
 # we need robust standard erros
-# bootstrapping - which we do later - is one way of doing that
 
 # NORMALITY -----------------------------------------------
 
@@ -462,7 +513,8 @@ plot(cooks.distance(ols5))
 
 which(cooks.distance(ols5) > 0.1)
 # delete these observations from the sample
-subsample <- silc[-c(100, 1739), ]
+subsample <- silc[-c(2116, 
+                     2054 ), ]
 # estimate the model again
 ols5 <- lm(netinc_20 ~
              degurba +
