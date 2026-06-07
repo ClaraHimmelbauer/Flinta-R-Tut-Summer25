@@ -1,0 +1,185 @@
+---
+title: "Probit, Logit, Tobit"
+subtitle: "Unit 8, Summer Term 2026"
+format: html
+editor: visual
+bibliography: references.bib
+---
+
+# Probit, Logit, and Tobit: Regressions with Constrained Dependent Variables
+
+## Literature
+
+Long, J. S. (1997). *Regression models for categorical and limited dependent variables*. Sage Publications, Inc.
+
+## Logit & Probit
+
+- Used for **binary dependent variables**
+
+- Estimating the **probability that the outcome variable y equals 1,** given some Covariates.
+
+- **Intuition** behind it: think of a latent continuous dependent variable who's values are unknown. If the latent variable reaches a certain threshold, then the observed dependent variable has a value of 1. If the unobserved latent variable does not reach that threshold, the observed variable equals 0. Examples of this could be:
+
+  - **Willingness to pay:** Willingness to pay as a continuous unobserved latent variable - we only observe the actual outcome whether a consumer buys a product (y = 1) or not (y = 0)
+
+  - **Medical example:** The latent variable is the perceived severity of ymptoms.
+
+### Logit vs. Probit
+
+Both are pretty similar, the difference between logit and probit lies in the hypothetical distribution of the relationship between the dependent variable y and the independent variable x.
+
+What do we mean by the distribution of the link between x and y? In Regressions, we never assume an exact relationship between x and y variables. We say given the observed x characteristics, the maximum likelihood of the dependent variable is the estimated y. But there is always some uncertainty - that is the standard error. The link function describes the assumed distribution of this estimated standard error.
+
+- Probit assumes a standard normal distribution
+
+- Logit assumes a logistic function.
+
+Logit is more commonly used that probit, because
+
+- Standard errors are "more conservative", meaning that they are larger. With logit we are less likely to overestimate significance. We get lower significance and certainty levels - in statistics this is a good thing, we are not overconfident of our results.
+
+- Logit are said to be interpreted more easily, via the odds ratio. However, I have never understood the odds ratio intuitively, and neither has one of my statistic profs. It's better to use average marginal effects for interpretation.
+
+### Logit in R
+
+#### Prepare the environment
+
+```{r}
+# clean working environment
+rm(list = ls())
+gc()
+
+# packages
+install.packages("marginaleffects")
+packages = c("tidyverse", "marginaleffects")
+sapply(packages, library, character.only = T)
+
+# turn of scientific notation
+options(scipen = 999)
+```
+
+#### Prepare the data
+
+```{r}
+# read in the data
+pers = readRDS("data/silc_indiv_new.RDS")
+
+# look at the data
+glimpse(pers)
+
+```
+
+In the data we had so far, we do not have a binary dependent variable - so let's create one. Let's take the health variable and recode it into two categories. *Comment: If you have a dependent variable with more than two categories you can also make a so-called* multinominal *model. You can think of a multinom model as a series of logit models that are put in relation to each other.*
+
+```{r}
+pers$good_health = ifelse(pers$health <= 2, 1, 0)
+table(pers$good_health)
+```
+
+Also, let's make an age variable. Even tough it is only approximate. Let's also make an age squared variable.
+
+```{r}
+pers$age = pers$year - pers$birthyear
+pers$agesq = pers$age ^2
+```
+
+Furthermore, our `sex` variable is still an integer, but we want it as predictor, so we need it as a factor. The same goes for `educ` which should actually not be numeric.
+
+```{r}
+pers$sex = factor(pers$sex,
+                  c(1, 2),
+                  c("male", "female"))
+
+table(pers$educ)
+pers$educ_fct = factor(pers$educ,
+                       0:5,
+                       c("low", "low", "low",
+                         "middle", "middle",
+                         "high"))
+```
+
+#### Run the logit
+
+*Note: We run this outside of the* `survey` *package environment. This is not so smooth, better use the surveydesign you encountered last time because it takes care of nested, non-random sampling and heteroskedasticity. However, since this is the base lession for logit and probit, let's use the standard way first.*
+
+```{r}
+logit_model <- glm(
+  good_health ~ sex + age + agesq + educ_fct + country + gross_income,
+  weights = pweight,
+  data   = pers,
+  family = binomial(link = "logit")
+)
+```
+
+We get a lot of warnings. And when we look at the summary something else might seem strange:
+
+```{r}
+summary(logit_model)
+```
+
+All our variables are highly significant. This is a problem and this should not be. The reason for this - and also the reason for the warnings - are the weights. I don't know why, but the logit link and function can't take such stratified weights. Weights should be maximum 100, I cannot say why this is the case.
+
+Therefore, we rescale the weights and then run the code again.
+
+*Note: to get rid of the other warning, you could round the weights to full numbers/integers.*
+
+```{r}
+pers$pweight_rescaled = pers$pweight / max(pers$pweight) * 100
+
+logit_model <- glm(
+  good_health ~ sex + age + agesq + educ_fct + country + gross_income,
+  weights = pweight_rescaled,
+  data   = pers,
+  family = binomial(link = "logit")
+)
+summary(logit_model)
+```
+
+#### Interpret the results
+
+For logit functions we cannot interpret the results like in OLS. That is because all coefficients are interconnected. That means, the the expected influence of a single x variable on the y does not only depend on the value of this single x variable, but also on the value of all the other x variables.
+
+First we **interpret the signs**. Do all estimates have the expected signs?
+
+Then, we estimate the value of coefficients. Some people and also AIs and textbooks will tell you to calculate the "intuitive" odds ratios. The odds ratio is the ratio of the probability of the occurrence of an event divided by the complementary probability `p / (1-p)`. The odds ratio tells us how much more or less likely an outcome is in one group vs. in another group, but it does not tell us the probability of an event - and therefore also not the influence of x on why. I never understood odds ratios intuitively and also my statistics prof did not. We don't need them anyway. There's a way better option to display and interpret the results: the **average marginal effects** (AMEs).
+
+#### Average marginal effects
+
+A marginal effect tells you: if I increase x by one unit, how much does the predicted probability of the outcome change?
+
+Now in logit and probit this always depends on the the other x values as well. But in the observed-values AMEs, we just take the average of all other observed values. And ta-dah, we can interpret our results.
+
+To do this in R, we can use the `marginaleffects` package. This may take some time, because our dataset is pretty large.
+
+```{r}
+ame = marginaleffects::avg_slopes(logit_model)
+print(ame)
+beepr::beep()
+```
+
+How do we interpret this?
+
+- **Sex:** Being female is on average associated with a 0.23 percentage point lower probability of good health compared to males.
+
+- **Education**: Having a middle education - relative to a low education - is on average associated with a 9.6 percentage point higher likelihood of having good health. Having a high education is associated with a 16 percentage point higher probability of being of good health on average and relative to having a low education.
+
+We can also plot our average marginal effects. Here is just a quick AI-generated code. It's not great, but it's a start.
+
+```{r}
+p = ame |>
+  mutate(label = paste(term, contrast, sep = ": ")) |>
+  ggplot(aes(x = estimate, y = reorder(label, estimate))) +
+  geom_point() +
+  geom_errorbar(aes(xmin = conf.low, xmax = conf.high),
+                width = 0.2, orientation = "y") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+  labs(
+    title = "Average Marginal Effects — Logit Model",
+    x     = "AME (change in probability)",
+    y     = NULL
+  ) +
+  theme_minimal()
+p
+```
+
+## Tobit
