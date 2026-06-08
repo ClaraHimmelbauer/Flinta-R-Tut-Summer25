@@ -127,7 +127,9 @@ Therefore, we rescale the weights and then run the code again.
 *Note: to get rid of the other warning, you could round the weights to full numbers/integers.*
 
 ```{r}
+summary(pers$pweight)
 pers$pweight_rescaled = pers$pweight / max(pers$pweight) * 100
+summary(pers$pweight_rescaled)
 
 logit_model <- glm(
   good_health ~ sex + age + agesq + educ_fct + country + gross_income,
