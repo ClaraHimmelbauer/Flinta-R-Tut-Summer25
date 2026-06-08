@@ -50,8 +50,9 @@ rm(list = ls())
 gc()
 
 # packages
-install.packages("marginaleffects")
-packages = c("tidyverse", "marginaleffects")
+# install.packages("marginaleffects")
+# install.packages("AER")
+packages = c("tidyverse", "marginaleffects", "AER")
 sapply(packages, library, character.only = T)
 
 # turn of scientific notation
@@ -62,7 +63,7 @@ options(scipen = 999)
 
 ```{r}
 # read in the data
-pers = readRDS("data/silc_indiv_new.RDS")
+pers = readRDS("../data/silc_indiv_new.RDS")
 
 # look at the data
 glimpse(pers)
@@ -83,7 +84,7 @@ pers$age = pers$year - pers$birthyear
 pers$agesq = pers$age ^2
 ```
 
-Furthermore, our `sex` variable is still an integer, but we want it as predictor, so we need it as a factor. The same goes for `educ` which should actually not be numeric.
+Furthermore, our `sex` variable is still an integer, but we want it as predictor, so we need it as a factor. The same goes for `educ` which should actually not be numeric. We also make the survey`year` into a factor, we might need it later.
 
 ```{r}
 pers$sex = factor(pers$sex,
@@ -96,6 +97,8 @@ pers$educ_fct = factor(pers$educ,
                        c("low", "low", "low",
                          "middle", "middle",
                          "high"))
+
+pers$year_fct = factor(pers$year)
 ```
 
 #### Run the logit
@@ -135,7 +138,7 @@ logit_model <- glm(
 summary(logit_model)
 ```
 
-#### Interpret the results
+### Interpreting Results
 
 For logit functions we cannot interpret the results like in OLS. That is because all coefficients are interconnected. That means, the the expected influence of a single x variable on the y does not only depend on the value of this single x variable, but also on the value of all the other x variables.
 
@@ -163,6 +166,8 @@ How do we interpret this?
 
 - **Education**: Having a middle education - relative to a low education - is on average associated with a 9.6 percentage point higher likelihood of having good health. Having a high education is associated with a 16 percentage point higher probability of being of good health on average and relative to having a low education.
 
+#### Plot
+
 We can also plot our average marginal effects. Here is just a quick AI-generated code. It's not great, but it's a start.
 
 ```{r}
@@ -183,3 +188,114 @@ p
 ```
 
 ## Tobit
+
+Tobit models are used for censored variables - that is some variables might be cut off at some value. A prime example for this is income: Sometimes people have negative income, but the data records it only as zeros. These zeros might not be "true" zeroes, they might just be an outcome of censoring. Income might also be cut off at high values, for example for persons earning 100,000 € or above per year. We can also have a two-part censoring, meaning at the bottom and at the top.
+
+Just like logit/probit modes, tobit models therefore also work with the idea of an underlying latent variable. But the observed variable is 0 (in case of truncating negative values/reaching a certain threshold) and a continuous variable otherwise.
+
+Why don't we just use OLS or logit?
+
+- OLS ignores the censoring. In case of a bunching at 0, the OLS compresses the zeros into the regression which biases the coefficients towards zero.
+
+- If we use OLS and drop the zeros, we have a selection bias and are no longer using a representative sample
+
+- If we recode the data into 0 and 1 and use a logit/probit we lose a LOT of information. Especially, we use all the information on how much the dependent variable varies above the threshold.
+
+A Tobit model combines logit and OLS. But it does not estimate separate models for the 0 and the continuous variables. The underlying assumption is that the same process governs whether people participate/whether they receive income and how much they participate. That is - you only get a single set of coefficients. *Note: This is the difference to zero-inflated models (or any other kind of two-part model). In zero-inflated models, we estimate the logit and the OLS separately - so we get different coefficients for the zeros than for the continuous part.*
+
+So when is it appropriate to use Tobit?
+
+- The latent continuous variable is censored - either at 0 (most commonly) or also at a higher value. Or both, the latent variable can also be capped at low and high values.
+
+- We can assume that the same theoretical underlying process/causality drives both the participation (whether above the threshold or not) and the level (the continuous part)
+
+- Furthermore, it assumes a normally distributed and homoskedastic error term.
+
+- Examples when it's used: working hours, donations, consumer expenditure on luxury goods.
+
+*Note: because of these restrictions, personally, I do not really use tobit models. They have very strong assumptions. And it's kind of hard to find processes where the 0 follow the same logic as the continuous variables. I use zero-inflated/zero-truncated/other two-part models instead.*
+
+### Tobit in R
+
+First, let's censor our income variable at the top, just to have a working example. Because I don't know whether the income is actually censored at 0 or if it's true zeros.
+
+```{r}
+pers$inc_censored = ifelse(pers$gross_income >= 100000, 100000, pers$gross_income)
+```
+
+Second, let's see where it's censored.
+
+```{r}
+cat("At 0:", sum(pers$inc_censored == 0, na.rm = TRUE), ";", round(sum(pers$inc_censored == 0, na.rm = TRUE)/nrow(pers)*100, 1), "% \n")
+cat("At 100000:", sum(pers$inc_censored == 100000, na.rm = TRUE), ";", round(sum(pers$inc_censored == 100000, na.rm = TRUE)/nrow(pers)*100, 1), "% \n")
+cat("Total non-NA:", sum(!is.na(pers$inc_censored)), ";", round(sum(!is.na(pers$inc_censored))/nrow(pers)*100, 1), "% \n")
+```
+
+Next, let's run the model. We have a two sided censoring at 0 and
+
+```{r}
+tobit_model <- AER::tobit(
+  inc_censored ~ sex + age + agesq + educ_fct + workinghours + country + year_fct,
+  left    = 0,
+  right   = 100000,
+  weights = pweight_rescaled,
+  data    = pers
+)
+
+summary(tobit_model)
+```
+
+### Interpreting Results
+
+Tobit estimates the effects of the latent variable, that is censored. That means, that in our case the tobit measures the effect of the variables if the tobit were not censored.
+
+- A women's latent income is 5,200€ lower than a man's
+
+- With one additional weekly working hour, people earn nearly 400€ more per year.
+
+It's important to note that tobit does not estimate the effect on the observed outcome - for that we could use the average marginal effects.
+
+In the summary, there are two parts that we do not have in the OLS-case: `scale` and `log(scale)`. They are the same, the `log(scale)` is the natural logarithm of the `scale`. `Scale` is the estimated standard deviation of the error term. It measures the unexplained variation in the latent income, so it's kind of the same as the residual standard error in OLS. The scale parameter gets useful if we compare two different models - we want the model with the lower scale parameter.
+
+We can check this by estimating a second model with less info: Worse model, higher residual standard error.
+
+```{r}
+tobit_model_2 <- AER::tobit(
+  inc_censored ~ sex + age + agesq + educ_fct + workinghours,
+  left    = 0,
+  right   = 100000,
+  weights = pweight_rescaled,
+  data    = pers
+)
+
+summary(tobit_model_2)
+```
+
+### Plotting Coefficients
+
+As always, it's nice to plot the coefficients. Here's an AI-generated code for a ggplot that you can adapt.
+
+```{r}
+
+coefs <- coef(summary(tobit_model))
+
+data.frame(
+  term      = rownames(coefs),
+  estimate  = coefs[, "Estimate"],
+  std_error = coefs[, "Std. Error"]
+) |>
+  mutate(
+    conf_low  = estimate - 1.96 * std_error,
+    conf_high = estimate + 1.96 * std_error
+  ) |>
+  filter(!term %in% c("(Intercept)", "Log(scale)")) |>
+  ggplot(aes(x = estimate, y = reorder(term, estimate))) +
+  geom_point() +
+  geom_errorbar(aes(xmin = conf_low, xmax = conf_high), height = 0.2) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  labs(x = "Estimate (latent income, €)", y = NULL,
+       title = "Tobit model coefficients") +
+  theme_minimal()
+
+
+```
