@@ -1,0 +1,446 @@
+---
+title: "Introduction to Regressions"
+author: "Clara Himmelbauer"
+format: html
+editor: visual
+bibliography: references.bib
+---
+
+# Introduction
+
+It's not hard to run a regression. However, it is hard to know which variables to put in there, which regression type to choose and how to test your regressions. This document should provide a short overview of the most important things to consider when running a regression in R - in our case a simple OLS regression.
+
+If you're looking for good textbooks on regressions in social sciences, you can go to: \
+Long, J. Scott. 1997. *Regression models for categorical and limited dependent variables.* Regression models for categorical and limited dependent variables. Thousand Oaks,  CA,  US: Sage Publications, Inc.
+
+# Preparation
+
+First, we are doing some general preparatory stuff. We start off with a clean working environment and clear out the cache. Also, we turn off the scientific notation because I think it is annoying (i.e. no 2e+4 any more but 40000)
+
+```{r}
+#| output: false
+
+rm(list = ls())
+gc()
+
+options(scipen = 999)
+```
+
+## Packages
+
+We need a couple of packages. Besides the standard `tidyverse` collection, we are going to use the `survey` package, which allows us to deal with stratified sampling in surveys (meaning that persons from different population subgroups are surveyed and in the end this should be representative of each population subgroup in the full population), heteroskedasticity (meaning a non-uniform variance across some variables, I will explain this later), and weights (which ensure representativity of the sample). Furthermore, for comparing models we are going to use the `texreg` package.
+
+```{r}
+#| output: false
+
+# install.packages("tidyverse")
+# install.packages("survey")
+# install.packages("texreg")
+
+library(tidyverse)
+library(survey)
+library(texreg)
+```
+
+## Data
+
+Today, we are going to work with the personal file of the EU SILC for Austria 2017. Let's read in the data.
+
+```{r}
+
+persons = readRDS("../data/personsAT17.rds")
+```
+
+# Choosing Variables
+
+Our target variable today is the personal yearly income from employment.
+
+Before we have any look at the data or do any coding, we need to think about theory. Which variables are related to personal employment income?
+
+::: callout-note
+## Exercise
+
+Take a sheet of paper and three minutes to think for yourself which variables may be related to income. If you wanted to predict personal employment income, which characteristics would you need to consider?
+:::
+
+::: {.callout-note collapse="true"}
+## Possible Answers
+
+Some variables that are correlated with income are: years of schooling, gender, place of residence, occupation, weekly working hours, contract status, pretty privilege, networks, age, nationality, skin color, ability, soft skills, etc.
+:::
+
+## Variables from data
+
+Not all of the relevant variables are observable and even fewer of them are in the data. But next, we are going to look at the variables that are in the data and then choose some for our regression.
+
+```{r}
+names(persons)
+glimpse(persons)
+```
+
+We are going to use the following variables:
+
+- `empinc` (i.e. employment income) is the target variable, also called y-variable, also called dependent variable.
+
+- `age.income` for age. There are some other age variables `age.interview` and `birthyear`, but since our target variable is income, we need the age that refers to the income reference period.
+
+- `sex`, unfortunately binary
+
+- `educ` refers to the highest level of education achieved
+
+- `activity` means the self-declared main activity
+
+- `emphours` i.e. the usual weekly employment hours
+
+- `citizenship` or `birthcountry`: these two are related to each other, because most people's citizenship is also their country of birth. We need to choose one of them. Which one? Either the one that is most important from theory, or we test the two.
+
+Besides the variables for the regression, we also need some other variables
+
+- `pweight` for weighting
+
+- `hid` indicates households that belong together. This is important because there might be correlation across household members, household members are not independent from each other. We also call this "clustering". This influences standard errors and can be dealt with by the `survey` package.
+
+# Data Wrangling and Descriptives
+
+## Sample Restriction
+
+Our target variable is employment income. If you look at the data, you can see that there are many 0s and NAs. It only makes sense to run the regression on employment income for persons who actually receive an employment income. Therefore, we are going to restrict the sample to persons who
+
+1.  receive an employment income
+2.  state that they are actively employed
+3.  record more than 0 employment hours.
+
+```{r}
+df = persons |> 
+  filter(!is.na(empinc),
+         empinc > 0,
+         activity %in% 1:4,
+         emphours > 0)
+```
+
+After restricting the sample, we check the weights. In EU-SILC, the personal weights indicate for how many people of the general population a person stands. So the sum of personal weights of employed persons in EU-SILC should sum up to the number of employed persons in the total population, which would be around 4 Million for Austria for 2017.
+
+```{r}
+sum(df$pweight)
+```
+
+As you can see, there are some people missing, we only get to about 3.5 million persons. This is not ideal, we would have to look at official statistics, the EU-SILC documentation and so on to see where the around 500.000 missing persons are coming from. We are not doing this right now, since the goal of the document is to show you how to run a regression.
+
+## Variables
+
+Next, we go through all variables to see their distribution, their relationship with the dependent variable, and whether we need to recode them.
+
+### Employment income
+
+```{r}
+hist(df$empinc)
+summary(df$empinc)
+```
+
+We can see a heavily right-skewed distribution for employment income. Most people have an income of up to € 50,000 per year, but there are a few outliers with maximum employment income being € 276,690.
+
+Due to this right-skewedness of employment income, it is often transformed by taking the logarithm. Then interpretation of results is different. Let's compute the logarithmized income (just in case) but stick to absolute income at first in our analysis.
+
+```{r}
+df$loginc = log(df$empinc)
+```
+
+### Sex
+
+Unfortunately, we only have a binary sex variable instead of some better gender variable. Quanti analyses are still too binary.
+
+```{r}
+df |> count(sex)
+class(df$sex)
+```
+
+As you can see, sex is coded as a numeric. If we put this into our regression, this means that the value of 2 is twice as high as a value of 1. But with sex this is not the case, it's just two different manifestations of a single characteristics and neither one is twice as good as the other one.
+
+We are going to deal with this by making a dummy variable, which means a variable which has a value either of zero our one.
+
+::: callout-note
+If you are serious of doing research, pleas don't run regressions on income with gender dummies. Run two different regressions for men and women, because all the other mechanisms work differently for men and women. For example, older men get higher incomes because of their age. For women this might not be the case. However, since this is only for teaching purposes here, we are going to use a gender dummy.
+:::
+
+```{r}
+df$female = ifelse(df$sex == 2, 1, 0)
+```
+
+For all variables, you should look at the relationship they have with the target variable. There are many ways to do this (tables, correlation tables, heatmaps, riged-line plots, boxplots, ...). For sex, let's just stick with a simple contingency tables. In general, you should do multiple ways for all your variables (and you can also loop over them to make them more automatically and not do this for each variable separately)
+
+```{r}
+df |> 
+  group_by(female) |> 
+  reframe(meaninc = mean(empinc))
+```
+
+As you can see, mean employment income for men and for women is different with men on average earning about € 11,000 per year. Sex will therefore almost definitely have an impact on income.
+
+### Age
+
+Age is a numeric variable, we don't have the problems we had with sex. Let's directly look at the relationship between age and employment income, this time with a plot.
+
+```{r}
+ggplot(data = df, aes(x = age.income, y = empinc)) +
+  geom_point(alpha = 0.1) +
+  geom_smooth() +
+  coord_cartesian(ylim = c(0, 75000)) +
+  theme_minimal()
+```
+
+As you can see, the relationship between age and income is not linear. In the beginning there is a steep increase in income with age. But this curve flattens. Therefore, we are going to include age not only as a linear term, but also with a squared term.
+
+```{r}
+df$age = df$age.income
+df$agesq = df$age ^ 2
+```
+
+### Education
+
+```{r}
+df |> count(educ)
+```
+
+Education is recoded as a number, but we need to recode it as a categorical variable - since you can't say that having a education of 500 is five times as good as having an education of 100.
+
+Furthermore, we do not know what these numbers mean, so we have to go to the EU-SILC documentation to look it up.
+
+::: callout-note
+## Exercise
+
+Look up what the values mean in the EU-SILC codebook
+:::
+
+Another thing to take care of: there are some categories here with only a few observations. In the end, there should not be any categories with less than \~30 observations. Therefore, you have to take care of, that the categories, of 100, 344, and maybe 450 are combined with other categories, that describe similar things - take care, because in the case of education coded in ISCED codes, this is not straightforward. You can't just combine 450 with 400 because these two numbers are close. In fact, they mean different things in the Austrian education system, and it is better to combine 450 with 300.
+
+Finally, we see that there is 1 person with an NA in education. Since it's only one person, we just drop it from the sample.
+
+```{r}
+df = df |> 
+  filter(!is.na(educ)) |> 
+  mutate(educ_fct = factor(educ,
+                           c(100, 200,
+                             300, 344, 354, 400, 450,
+                             500),
+                           c("low", "low",
+                             rep("middle", 5),
+                             "high")))
+```
+
+Looking at the descriptives, the classical way is a boxplot. But i like riggedline plots because they show more of the distribution. Let me show you both below. For the ridgeline plot we need the `ggridges` package. What you are supposed to see: there seems to bee a relationship between education and income.
+
+```{r}
+ggplot(data = df, aes(x = educ_fct, y = empinc)) +
+  geom_boxplot(fill = "purple", alpha = 0.5) +
+  coord_cartesian(ylim = c(0, 75000)) +
+  theme_minimal()
+```
+
+```{r}
+ggplot(df, aes(x = empinc, y = educ_fct)) +
+  ggridges::geom_density_ridges(alpha = 0.3, fill = "steelblue") +
+  theme_minimal() +
+  coord_flip(xlim = c(0, 75000))
+```
+
+### Other variables
+
+Since this part is now getting pretty long, I will just transform the other variables quickly now without going into detail why and how we do everything.
+
+```{r}
+df$selfemp_fct = factor(df$activity,
+                        1:4,
+                        c("no", "no", "yes", "yes"))
+df$citizenship = factor(df$citizenship,
+                        c("LOC", "EU", "OTH"),
+                        c("AT", "EU", "OTH"))
+df$birthcountry = factor(df$birthcountry,
+                        c("LOC", "EU", "OTH"),
+                        c("AT", "EU", "OTH"))
+```
+
+# Surveydesign
+
+We are going to run the regression inside a surveydesign object. We do this because it helps us deal with
+
+- Heteroskedasticity
+
+- Sampling errors and clustering
+
+- Survey weights
+
+The survey design ensures that we get the correct standard errors and not overestimate the certainty of our estimates.
+
+While this can get very complicated, we just do the most important thing here: make a surveydesign where we state that our unit of observations are persons which are nested within households. And that `pweight` is the weighting variable we want to use.
+
+```{r}
+des = svydesign(
+  ids = ~hid,
+  weights = ~pweight,
+  data = df
+)
+```
+
+# Regression
+
+FINALLY, it's time to run a regression. Generally, you start slow: start with a few variables and then gradually add more variables to your regression. Add one variable, check whether your regression gets better, add the next one, and so on. Building the regression may take time and testing lots of different models against each other.
+
+::: callout-note
+If your theory says that a variable is important, always include it. Even if your model does not get "better" in a strictly statistical sense, it gets better in a theory sense and this is the important part. You don't do regressions because of statistics, you do it for answering a research question.
+:::
+
+## Step by Step
+
+```{r}
+m1 = svyglm(empinc ~ female + age,
+            design = des)
+m2 = svyglm(empinc ~ female + age + agesq,
+            design = des)
+```
+
+We can compare the two models (one has age square in it and the other only age) by using the `texreg` package.
+
+```{r}
+screenreg(list(m1, m2))
+```
+
+Model 2 is better than Model 1 and therefore we are going to keep the `agesq` in the regression. How do we see this?
+
+- `agesq` is a significant variable
+
+- The diviance and the dispersion get lower in the second model
+
+::: callout-note
+If you use a square in a regression (like here agesq) you always have to include the linear non-squared term as well!
+:::
+
+Another way to test models against each other is the lmtest or the Wald test. Since the lmtest does not work so well with surveydesign, let me show you a Wald test, also called F-test. For that, we need the `lmtest` package.
+
+```{r}
+lmtest::waldtest(m1, m2)
+```
+
+The Wald test is significant, meaning that the second model is better than the first one. One note: the F-Test works only for nested models, meaning two models with the same base variables and one model has additional variables. It does not work for models with different variables, only for models with additional ones.
+
+## Birthplace or Citizenship
+
+Birthplace and citizenship are highly correlated with each other. It does not make sense to include both variables in the model. But which one should we include? If theory does not give us a definitive answer, we test it statistically.
+
+```{r}
+table(df$birthcountry, df$citizenship)
+
+m1 = svyglm(empinc ~ female + age + agesq,
+            design = des)
+m2 = svyglm(empinc ~ female + age + agesq + citizenship,
+            design = des)
+m3 = svyglm(empinc ~ female + age + agesq + birthcountry,
+            design = des)
+m4 = svyglm(empinc ~ female + age + agesq + citizenship + birthcountry,
+            design = des)
+
+texreg::screenreg(list(m1, m2, m3, m4),
+                  custom.model.names = c("Base",
+                                         "Citizenship",
+                                         "Birthcountry",
+                                         "Both"))
+
+lmtest::waldtest(m2, m4)
+lmtest::waldtest(m3, m4)
+```
+
+If we were to choose between Model 2 and Model 3, Model 3 is better (less Deviation and Dispersion than Model 2, less difference to Model 4 in the Wald Test).
+
+Actually, the the output tells us that in this case, we could include both citizenship and birthcountry, since Model 4, which includes both is significantly better than either Model 2 or Model 3.
+
+Personally, I do not want to include both, because it makes interpretation harder and I see no reason for that. Maybe a solution would be to compute an additional variable: whether persons changed their citizenship to an Austrian citizenship.
+
+```{r}
+des = update(des, cit_change = ifelse(birthcountry != "AT" & citizenship == "AT", 1, 0))
+m5 = svyglm(empinc ~ female + age + agesq + birthcountry + cit_change,
+            design = des)
+
+texreg::screenreg(list(m3, m4, m5))
+
+```
+
+Ok no, this additional variable does not make the model better. So just stick with birthcountry.
+
+## Full Model
+
+Continue adding variables step by step until we end up with the full model.
+
+```{r}
+m1 = svyglm(empinc ~ female + age + agesq +
+              educ_fct + selfemp_fct +
+              emphours + birthcountry,
+            design = des)
+```
+
+# Interpretation
+
+## Model Summary
+
+```{r}
+summary(m1)
+```
+
+This is the model summary. Let's go through it step by step
+
+- At the top you can see the formula and that it was done with a survey design.
+
+- The most important part are the coefficients.
+
+  - The intercept is the value that income would have if all other variables are 0.
+
+  - Gender dummy: All other variables held constant, women earn nearly € 5,000 less than men. The uncertainty attached to this an interval of about € 400. The t-value can be obtained by dividing the estimate by the standard error. We can check the t-value against some table (remember the normal distribution table where you looked up z-values or z-scores –\> the same exists for t-values). The female variable is highly significant, with a p-value of basically 0, meaning that it is highly implausible that being female has no effect on your income.
+
+  - age and agesq can only be interpreted together. Imagine three persons, one is 20, one is 40, and the last one is 60. We can plug these variables into the equation to see which expected income they would have, assuming that all other coefficients are 0. As you can see in the formula below, the difference between 20 and 40 years gives you an expected increase in income of about € 12,000. The difference between 40 and 60 years gives you an expected increase in income of only € 6,000. This is due to the negative quadratic term.
+
+```{r}
+for(age in c(20, 40, 60)){
+  print(1064.856 * age + -7.487 * age^2)
+}
+```
+
+- Interpretring categorical variables is a bit different, since they refer to a reference category which is not present in the data.
+
+  - For education, the reference category is having "low" education. Relative to persons with low education, persons with "middle" education earn € 2,830 more per year. Relative to low education, persons with "high" education earn € 11,429 more per year on average.
+
+  - Similar the interpretation for birthcountry, where "AT" is the reference category.
+
+- Below the coefficients, you can see the signifcance codes, they basically tell us the remaining uncertainty that the estimators are not significant.
+
+- The dispersion parameter tells us how much variation is in the estimated values. Since income has very high numbers and many outliers, this value is very high. But the value is not, so important, what is important is that models with lower dispersion are generally better when you add additional variables.
+
+- The number of Fisher Scoring iterations means the number of iterations the algorithm that estimates the model needs. 2 is perfectly fine and the normal parameter for linear models. For non-linear models it might increase. If it's higher than 10, you should be suspicious (but depends on the model).
+
+## Coefficient Plot
+
+A nice way to present your results are coefficient plots. The following code is just copied from AI and what it does is extracting the estimates from the model summary, ordering them by size, and plotting it while also highlighting significance.
+
+```{r}
+s <- summary(m1)
+
+coefs <- as.data.frame(s$coefficients) |>
+  tibble::rownames_to_column("term") |>
+  rename(estimate = Estimate, se = `Std. Error`) |>
+  filter(term != "(Intercept)") |>
+  mutate(
+    crit  = qt(0.975, df = m3$df.residual),   
+    lower = estimate - crit * se,
+    upper = estimate + crit * se,
+    term  = reorder(term, estimate),
+    sig = ifelse(`Pr(>|t|)` < 0.05, "yes", "no")
+  )
+
+ggplot(coefs, aes(x = estimate, y = term, color = sig)) +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_errorbar(aes(xmin = lower, xmax = upper), height = 0.2) +
+  geom_point(size = 2) +
+  labs(x = "Coefficient (95% CI)",
+       y = NULL,
+       title = "Coefficients for model on personal employment income",
+       subtitle = "Data: EU-SILC Austria 2017") +
+  theme_minimal()
+
+```
