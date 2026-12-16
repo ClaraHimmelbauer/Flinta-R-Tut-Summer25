@@ -885,7 +885,7 @@ m2 = svyglm(empinc ~ female + age + agesq +
 car::vif(m2)
 ```
 
-There is some multicollinearity between `birthcountry` and `citizenship` but it is not too worrying. Above, I decided to not put both in the regression but if we did, it should also be ok.
+There is some multicollinearity between `birthcountry` and `citizenship` but it is not too worrying. Above, I decided to not put both in the regression but if we did, it should also be ok. Also, remember the heatmap we had earlier? This also gives us a hint to the collinearity.
 
 ## Influence/Outliers
 
