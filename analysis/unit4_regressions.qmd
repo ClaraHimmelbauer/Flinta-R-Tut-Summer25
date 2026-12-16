@@ -10,7 +10,7 @@ bibliography: references.bib
 
 It's not hard to run a regression. However, it is hard to know which variables to put in there, which regression type to choose and how to test your regressions. This document should provide a short overview of the most important things to consider when running a regression in R - in our case a simple OLS regression.
 
-If you're looking for good textbooks on regressions in social sciences, you can go to: \
+If you're looking for good textbooks on regressions in social sciences, you can go to:\
 Long, J. Scott. 1997. *Regression models for categorical and limited dependent variables.* Regression models for categorical and limited dependent variables. Thousand Oaks,  CA,  US: Sage Publications, Inc.
 
 # Preparation
@@ -259,6 +259,44 @@ df$birthcountry = factor(df$birthcountry,
                         c("AT", "EU", "OTH"))
 ```
 
+### Heatmap
+
+You can do a heatmap between all the variables in your model. Let's try this here (and just select a couple of variables).
+
+```{r}
+# select the variables
+helpdf = df |> 
+  select(empinc, emphours, female, age, educ_fct, selfemp_fct, birthcountry, citizenship) |> 
+  # we won't need this actually
+  mutate(across(where(is.character), as.factor))
+
+# one dummy per level (contrasts = FALSE keeps ALL levels, incl. the reference)
+fac <- names(helpdf)[sapply(helpdf, is.factor)]
+# transform all factors to two ore more different columns
+mm  <- model.matrix(~ . - 1, data = helpdf,
+                    contrasts.arg = lapply(helpdf[fac], contrasts, contrasts = FALSE))
+
+# show correlation between all variables
+cm <- cor(mm)
+
+# make a long df for plotting
+cm_long <- as.data.frame(as.table(cm)) |>
+  setNames(c("v1", "v2", "r")) |>
+  mutate(v1 = factor(v1, levels = colnames(cm)),
+         v2 = factor(v2, levels = rev(colnames(cm))))
+
+# make the heatmap
+ggplot(cm_long, aes(x = v1, y = v2, fill = r)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(low = "#5a78c8", mid = "white", high = "#d7b772",
+                       midpoint = 0, limits = c(-1, 1), name = "r") +
+  coord_fixed() +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+        panel.grid = element_blank())
+```
+
 # Surveydesign
 
 We are going to run the regression inside a surveydesign object. We do this because it helps us deal with
@@ -443,4 +481,190 @@ ggplot(coefs, aes(x = estimate, y = term, color = sig)) +
        subtitle = "Data: EU-SILC Austria 2017") +
   theme_minimal()
 
+```
+
+# Interaction Terms
+
+```{r}
+summary(m1)
+
+# table of how often things occur
+table(df$female, df$birthcountry)
+
+# model interacting female & birthcountry
+m2 = svyglm(empinc ~ female + age + agesq +
+              educ_fct + selfemp_fct +
+              emphours + birthcountry +
+              female:birthcountry,
+            design = des)
+summary(m2)
+
+
+
+```
+
+# Post Estimation
+
+## Linearity
+
+```{r}
+
+lin <- data.frame(residuals = residuals(m1),
+                  fitted = fitted(m1))
+ggplot(lin, aes(x = fitted, y = residuals)) +
+  geom_point() +
+  geom_smooth(color = "slateblue2") +
+  theme_minimal() +
+  ylab("Residuals") +
+  xlab("Fitted values") +
+  labs(title = "Linearity and Heteroskedasticity")
+
+lmtest::bptest(m1)
+
+```
+
+## Normality
+
+```{r}
+ggplot(lin, aes(x = residuals)) +
+  geom_histogram(aes(y = ..density..), fill = "grey") +
+  geom_density(color = "slateblue", linewidth = 2) +
+  stat_function(fun = dnorm,
+                args = list(mean = 0,
+                            sd = sd(lin$residuals)),
+                color = "grey30", linetype = "dashed", size = 1.5) +
+  theme_minimal() +
+  labs(title = "Distribution of residuals")
+
+# another plot possibility
+qqnorm(residuals(m1))
+qqline(residuals(m1), col = "red")
+
+hist(residuals(m1), breaks = 40, col = "gray")
+
+```
+
+## Autocorrelation
+
+```{r}
+lmtest::bgtest(m1, order = 1)
+
+summary(m1)
+
+```
+
+## Mulitcollinearity
+
+```{r}
+car::vif(m1)
+
+m2 = svyglm(empinc ~ female + age + agesq +
+              educ_fct + selfemp_fct +
+              emphours + birthcountry + citizenship,
+            design = des)
+car::vif(m2)
+
+```
+
+## Influence/Outliers
+
+```{r}
+plot(cooks.distance(m1))
+
+which(cooks.distance(m1) > 0.05)
+```
+
+# Make it better
+
+## log income
+
+```{r}
+m2 = svyglm(loginc ~ female + age + agesq +
+              educ_fct + selfemp_fct +
+              emphours + birthcountry,
+            design = des)
+summary(m2)
+
+# des = update(des, logemphours = log(df$emphours))
+# m3 = svyglm(empinc ~ female + age + agesq +
+#               educ_fct + selfemp_fct +
+#               logemphours + birthcountry,
+#             design = des)
+# summary(m3)
+```
+
+does it solve the linearity problem?
+
+```{r}
+lin <- data.frame(residuals = residuals(m2),
+                  fitted = fitted(m2))
+ggplot(lin, aes(x = fitted, y = residuals)) +
+  geom_point() +
+  geom_smooth(color = "slateblue2") +
+  theme_minimal() +
+  ylab("Residuals") +
+  xlab("Fitted values") +
+  labs(title = "Linearity and Heteroskedasticity")
+
+ggplot(lin, aes(x = residuals)) +
+  geom_histogram(aes(y = ..density..), fill = "grey") +
+  geom_density(color = "slateblue", linewidth = 2) +
+  stat_function(fun = dnorm,
+                args = list(mean = 0,
+                            sd = sd(lin$residuals)),
+                color = "grey30", linetype = "dashed", size = 1.5) +
+  theme_minimal() +
+  labs(title = "Distribution of residuals")
+```
+
+## Funcitonal form
+
+```{r}
+des = update(des, fullinc = round(empinc, 0))
+
+m2 = svyglm(fullinc ~ female + age + agesq +
+              educ_fct + selfemp_fct +
+              emphours + birthcountry,
+            design = des,
+            family = quasipoisson())
+summary(m2)
+```
+
+```{r}
+lin <- data.frame(residuals = residuals(m2),
+                  fitted = fitted(m2))
+ggplot(lin, aes(x = fitted, y = residuals)) +
+  geom_point() +
+  geom_smooth(color = "slateblue2") +
+  theme_minimal() +
+  ylab("Residuals") +
+  xlab("Fitted values") +
+  labs(title = "Linearity and Heteroskedasticity")
+
+ggplot(lin, aes(x = residuals)) +
+  geom_histogram(aes(y = ..density..), fill = "grey") +
+  geom_density(color = "slateblue", linewidth = 2) +
+  stat_function(fun = dnorm,
+                args = list(mean = 0,
+                            sd = sd(lin$residuals)),
+                color = "grey30", linetype = "dashed", size = 1.5) +
+  theme_minimal() +
+  labs(title = "Distribution of residuals")
+```
+
+average marginal effects for interpretation
+
+```{r}
+m2 <- svyglm(fullinc ~ female + age + I(age^2) +
+               educ_fct + selfemp_fct + emphours + birthcountry,
+             design = des, family = quasipoisson())
+
+library(marginaleffects)
+
+ame <- avg_slopes(m2)    # AMEs for all variables
+ame
+```
+
+```{r}
+summary(m1)
 ```
