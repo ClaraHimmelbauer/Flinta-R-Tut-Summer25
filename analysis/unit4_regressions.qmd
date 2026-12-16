@@ -261,31 +261,68 @@ df$birthcountry = factor(df$birthcountry,
 
 ### Heatmap
 
-You can do a heatmap between all the variables in your model. Let's try this here (and just select a couple of variables).
+A nice, but complicated way to look into the relationship between your variables is to do a heatmap depicting the pearson correlation coefficients.
+
+First, select the variables, you want to display in your heatmap. Also make sure, that all of the "character" variables are coded as factors (something we already did)
 
 ```{r}
-# select the variables
 helpdf = df |> 
   select(empinc, emphours, female, age, educ_fct, selfemp_fct, birthcountry, citizenship) |> 
-  # we won't need this actually
   mutate(across(where(is.character), as.factor))
+```
 
-# one dummy per level (contrasts = FALSE keeps ALL levels, incl. the reference)
+To calculate the correlation between the variables, we need to transform the factor variables into numerics with values of either one or two. To have a practical example, take the vairable `birthcountry`. Right now, the dataframe looks something like this:
+
+| id  | birthcountry |
+|-----|--------------|
+| 1   | AT           |
+| 2   | AT           |
+| 3   | EU           |
+| 4   | OTH          |
+| 5   | AT           |
+| ... | ...          |
+
+: We cannot calculate the correlation between the variable `birthcountry` and other variables, for example `age`. That's why we transform the `birthcountry` variable in three separate columns, that are either 1 or 0 depending on the value the original column took. We do this transformation with the command `model.matrix`. The transformed data then looks somewhat like this:
+
+| id  | birthcountry_AT | birthcountry_EU | birthcountry_OTH |
+|-----|-----------------|-----------------|------------------|
+| 1   | 1               | 0               | 0                |
+| 2   | 1               | 0               | 0                |
+| 3   | 0               | 1               | 0                |
+| 4   | 0               | 0               | 1                |
+| 5   | 1               | 0               | 0                |
+| ... | ...             | ...             | ...              |
+
+```{r}
+# extracting the names of factor variables, because we need the transformation for all factors
 fac <- names(helpdf)[sapply(helpdf, is.factor)]
+
 # transform all factors to two ore more different columns
 mm  <- model.matrix(~ . - 1, data = helpdf,
                     contrasts.arg = lapply(helpdf[fac], contrasts, contrasts = FALSE))
+```
 
-# show correlation between all variables
-cm <- cor(mm)
+Next, we calculate the correlation between all variables.
 
-# make a long df for plotting
+```{r}
+cm = cor(mm)
+```
+
+You can also have a look at the correlation matrix (with rounding because it's easier to read). It's a diagonal and symmetric matrix. The correlation of a variable with itself is always 1, hence the diagonal elements are always one. Furthermore, correlations go in both directions, meaning that the correlation of income with employment hours is the same as the correlation of employment hours with income.
+
+```{r}
+# print(round(cm, 2))
+```
+
+To make a ggplot, we finally need to transform the symmetric correlation matrix `cm` into the long format. And then we can do the plot.
+
+```{r}
+
 cm_long <- as.data.frame(as.table(cm)) |>
   setNames(c("v1", "v2", "r")) |>
   mutate(v1 = factor(v1, levels = colnames(cm)),
          v2 = factor(v2, levels = rev(colnames(cm))))
 
-# make the heatmap
 ggplot(cm_long, aes(x = v1, y = v2, fill = r)) +
   geom_tile(color = "white") +
   scale_fill_gradient2(low = "#5a78c8", mid = "white", high = "#d7b772",
@@ -296,6 +333,14 @@ ggplot(cm_long, aes(x = v1, y = v2, fill = r)) +
   theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
         panel.grid = element_blank())
 ```
+
+Interpreting this plot once again might be tricky. Everything yellow is a positive correlation, everything blue a negative one. The diagonal elements are all 1 meaning a variable is perfectly positively correlated with itself. Other positive correlations can be found for example between `empinc` and `emphours` or `age`, for that you need to look at the first row or first column (once again, since the correlation is symmetric it does not matter if you look at columns or rows).
+
+Negative correlations are blue. One perfect negative correlation of -1 is between `selfemp_fctyes` and `selfemp_fctno`. This makes sense, since people are either self-employed or they are not.
+
+We see a very high correlation between the `birthcountry` and the `citizenship` variables. This means that they basically capture the same information and that there is not so much difference between them. Therefore, it might be advised to put only one of them in our regression later on. Speaking in econometric terms, we expect high *multicollinearity* between these two variables. That means, if we put both of them into the model, there is lots of uncertainty in the estimators (i.e. high standard errors) because mathematically the model is not "sure" whether to attribute some effects to `birthcountry` or `citizenship`. We can also not interpret the two of them together. Graphically speaking what you can see in the bottom right corner is the same 3x3 pattern four times, as is highlighted in the figure below.
+
+![High correlation between birthcountry and citizenship.](images/multicollinearity.png){fig-alt="The plot highlights the strong correlation between the citizenship and the birthcountry variables."}
 
 # Surveydesign
 
@@ -485,45 +530,304 @@ ggplot(coefs, aes(x = estimate, y = term, color = sig)) +
 
 # Interaction Terms
 
+In social sciences we often use interaction terms to allow for different effects of the same variable between different socioeconomic groups. Here, we take the example of gender and migratory background, i.e. we will interact the variables `female` and `birthcountry`. This allows us to account for intersectionality to some extent.
+
+What we have right now: we have a single estimator for all persons coming for example from EU-countries. Meaning, that if persons come from an EU-country we expect them to earn about € 1,700 less than persons coming from Austria.
+
+However, what if this effect is different for men and women? The coefficient of $-1700$ could be an average between men and women, maybe men from EU-countries earn € 2,000 less than men from Austria, but women from EU-countries only earn € 1,000 less than women from Austria. On average (since men are more likely to be employed than women and there are more men in our sample), this will amount to € 1,700 less, but the effects might actually be very different for men and women.
+
+## Estimation
+
+First, let's see if there are enough observations in every cell, meaning that for every combination of the `female` and the `birthcountry` variable our sample is large enough.
+
 ```{r}
-summary(m1)
-
-# table of how often things occur
 table(df$female, df$birthcountry)
+```
 
+Ok, the minimum is 161 persons for men coming from EU-countries. This is totally fine, as a rule of thumb, I always work with a minimum of around 30 observations (also depends on your sample size etc).
+
+To include the interaction term in our regression we add it in the regression formula like this: `female:birthcountry`.
+
+```{r}
 # model interacting female & birthcountry
 m2 = svyglm(empinc ~ female + age + agesq +
               educ_fct + selfemp_fct +
               emphours + birthcountry +
               female:birthcountry,
             design = des)
-summary(m2)
-
-
-
 ```
+
+One important note: if you include the interaction term, the non-interacted simple terms (i.e. `female` and `birthcountry`) must always be included as well. Hopefully, the reason for this becomes clear in the interpretation but to summarize: if we don't include the simple terms, some combinations of variables are not included. So if we include only `female:birthcountry` we cannot say anything about men.
+
+## Interpretation
+
+Interpretation of the interaction term is complicated. To help me with it, I always think about it like a matrix between the two variables. I look at the summary and think of which values are 0 and which values are 1 and therefore which variables we have to consider.
+
+This is kind of complicated when I try to explain it like this, so maybe let's do it with our example. First, let's look at the summary.
+
+```{r}
+summary(m2)
+```
+
+We are interested in the estimators of `female`, `birthcountryEU`, `birthcountryOTH`, and the interactions `female:birthcountryEU` and `female:birthcountryOTH`. Let's extract them to make it easier to work with (and also I just round them and ignore everything after the comma).
+
+| variable               | value |
+|------------------------|-------|
+| female                 | -5120 |
+| birthcountryEU         | 13    |
+| birthcountryOTH        | -6973 |
+| female:birthcountryEU  | -3485 |
+| female:birthcountryOTH | 4850  |
+
+Now, we have to think of combinations of `female` and `birthcountry`. For all of the cells we have in the following matrix:
+
+|       |     |     |     |
+|-------|-----|-----|-----|
+|       | AT  | EU  | OTH |
+| Men   |     |     |     |
+| Women |     |     |     |
+
+- For men coming from Austria, all of the five estimators of interest are 0. Men from Austria are therefore the baseline.
+
+- Men from EU-countries: the only relevant variable is `birthcountryEU`, therefore the only relevant estimator is 13. This means that men from EU-countries earn on average 13 per year more than men from Austria.
+
+- Women from Austria: all variables with `birthcountry` in them are not relevant, but the `female` variable is. Women from Austria thus on average earn € 5,120 less than men from Austria.
+
+- Women from EU countries: Here it gets complicated, since the three estimators `female`, `birthcountryEU`, and `female:birthcountryEU` are all relevant. To interpret the variables we have to add all of them up: $-5120 + 13 -3485 = -8592$. Women from EU-countries therefore, on average earn € 8,592 less than men from Austria.
+
+- The table below also shows the values for persons from OTH. Try to calculate them yourself.
+
+|       |       |       |       |
+|-------|-------|-------|-------|
+|       | AT    | EU    | OTH   |
+| Men   | 0     | 13    | -6973 |
+| Women | -5120 | -8592 | -7243 |
+
+So one final takeaway for interpreting interaction terms: once there are interaction terms, you cannot interpret the variables alone. You usually have to interpret them for different combinations of these variables and you have to interpret simple and interacted terms together.
+
+## Keeping the interaction term?
+
+Is the model with the interaction term better than the model without it? We can just test like we did above.
+
+```{r}
+lmtest::waldtest(m1, m2)
+
+texreg::screenreg(list(m1, m2))
+```
+
+For persons from "OTH" countries, the coefficient is significant. Deviance and dispersion in model 2 are lower than in model 1. Also the Wald test is significant. So yes, the model with the interaction term is better than the model without it. The effects of your birthcountry on your income do actually differ by gender. Or also put the other way round: The effects of your gender on income actually differ by birth country.
 
 # Post Estimation
 
-## Linearity
+After we have estimated a full model (in our case `m1`) we should check whether it's a good model and whether no assumptions have been violated. So here, I will show you the most important things to check.
+
+## Heteroskedasticity and Linearity
+
+### Fitted Values and Residuals
+
+Linearity means that we want no significant relationship between the fitted values (also the predicted values) and the residuals. The plot below shows these values in a stylized linear regression, highlighting "observed values", "fitted values", and "residuals". The *fitted values* can also be called *predicted values* or *y hat*.
 
 ```{r}
+#| echo: false
+# this code makes a dataframe to show the plot below. The code is not important, what is important are the fitted values and teh residuals in the plot. I plot it for establishing these two terms.
 
+set.seed(42)
+
+n <- 30
+df <- tibble(
+  x = runif(n, 0, 10),
+  y = 2 + 1.5 * x + rnorm(n, sd = 2)
+)
+
+m <- lm(y ~ x, data = df)
+
+df <- df |>
+  mutate(fitted = fitted(m),
+         resid  = resid(m))
+
+ggplot(df, aes(x = x, y = y)) +
+  # residuals: vertical segments from the fitted value to the observation
+  geom_segment(aes(xend = x, yend = fitted, colour = "Residuals"),
+               linewidth = 0.6) +
+  # regression line
+  geom_line(aes(y = fitted), colour = "grey", linewidth = 0.8) +
+  # observed values
+  geom_point(aes(colour = "Observed values"), size = 2.5) +
+  # fitted values: points on the line
+  geom_point(aes(y = fitted, colour = "Fitted values"), size = 2.5, shape = 18) +
+  scale_colour_manual(
+    values = c("Observed values" = "grey30",
+               "Fitted values"   = "#5a78c8",
+               "Residuals"       = "#d7b772"),
+    breaks = c("Observed values", "Fitted values", "Residuals")
+  ) +
+  labs(x = "x", y = "y", colour = NULL,
+       title = "Fitted values and residuals of a linear regression") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+```
+
+We can extract the fitted values and their residuals and plot them as well. This plot is often used for diagnostics (as we will do later, but for now, I just want to establish the concepts and explain what fitted values and residuals are and mean).
+
+```{r}
+#| echo: false
+
+
+ggplot(df, aes(x = fitted, y = resid)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_point(colour = "#d7b772", alpha = 1) +
+  labs(x = "Fitted values", y = "Residuals",
+       title = "Example of residual plot") +
+  theme_minimal()
+```
+
+### Heteroskedasticity
+
+If the residuals vary with y, this is called *heteroskedasticity*. Heteroskedasticity is very normal and we can always expect it when we work with income data. The reason is simple: for lower incomes the variation in income is also very low. If incomes get higher, variation can also be higher. The typical case is that the residuals increase with y, but they may also decrease, or increase and then decrease again.
+
+The plot below shows heteroskedasticity, that is that residuals increase with y.
+
+```{r}
+#| echo: false
+
+n <- 150
+df <- tibble(
+  x = runif(n, 0, 10),
+  y = 2 + 1.5 * x + rnorm(n, sd = 0.3 + 0.6 * x)
+)
+
+m <- lm(y ~ x, data = df)
+
+df <- df |>
+  mutate(fitted = fitted(m),
+         resid  = resid(m))
+
+# 3. Fitted values and residuals
+ggplot(df, aes(x = x, y = y)) +
+  geom_segment(aes(xend = x, yend = fitted, colour = "Residuals"),
+               linewidth = 0.4, alpha = 0.8) +
+  geom_line(aes(y = fitted), colour = "grey", linewidth = 0.8) +
+  geom_point(aes(colour = "Observed values"), size = 1.8) +
+  geom_point(aes(y = fitted, colour = "Fitted values"), size = 1.8, shape = 18) +
+  scale_colour_manual(
+    values = c("Observed values" = "grey30",
+               "Fitted values"   = "#5a78c8",
+               "Residuals"       = "#d7b772"),
+    breaks = c("Observed values", "Fitted values", "Residuals")
+  ) +
+  labs(x = "x", y = "y", colour = NULL,
+       title = "Heteroskedasticity: residuals grow with x") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+```
+
+We can also show this with a residual plot.
+
+```{r}
+#| echo: false
+
+ggplot(df, aes(x = fitted, y = resid)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_point(colour = "#d7b772", alpha = 0.8) +
+  labs(x = "Fitted values", y = "Residuals",
+       title = "Residuals vs fitted values: funnel shape") +
+  theme_minimal()
+```
+
+Heteroskedasticity is not so much of a problem. It does not bias the estimators, but only the standard deviation. If we don't account for heteroskedasticity in our regression, then we will overestimate the significance of the estimators and our standard intervals will be too small. Luckily, the `survey` package takes care for us of that and provides robust standard errors.
+
+### Linearity
+
+With *linearity* we mean that there should be no obvious relationship between the fitted values and the residuals. Along the distribution of y, the mean of residuals should always be zero. Below, there are two plots where the linearity function is violated: in the beginning the residuals are all positive, then they are negative, and then positive again.
+
+```{r}
+#| echo: false
+
+set.seed(42)
+
+# 1. Simulate data with a quadratic true relationship
+n <- 150
+df <- tibble(
+  x = runif(n, 0, 10),
+  y = 2 + 0.5 * x^2 + rnorm(n, sd = 1.5)   # rises from about 2 to about 17
+)
+
+# 2. Fit a (misspecified) linear model
+m <- lm(y ~ x, data = df)
+
+df <- df |>
+  mutate(fitted = fitted(m),
+         resid  = resid(m))
+
+# 3. Observed values, fitted values and residuals
+ggplot(df, aes(x = x, y = y)) +
+  geom_segment(aes(xend = x, yend = fitted, colour = "Residuals"),
+               linewidth = 0.4, alpha = 0.8) +
+  geom_line(aes(y = fitted), colour = "#5a78c8", linewidth = 0.8) +
+  geom_point(aes(colour = "Observed values"), size = 1.8) +
+  geom_point(aes(y = fitted, colour = "Fitted values"), size = 1.8, shape = 18) +
+  scale_colour_manual(
+    values = c("Observed values" = "grey",
+               "Fitted values"   = "#5a78c8",
+               "Residuals"       = "#d7b772"),
+    breaks = c("Observed values", "Fitted values", "Residuals")
+  ) +
+  labs(x = "x", y = "y", colour = NULL,
+       title = "Non-linearity: a linear fit to quadratic data") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+```{r}
+#| echo: false
+
+ggplot(df, aes(x = fitted, y = resid)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
+  geom_point(colour = "#d7b772", alpha = 0.8) +
+  geom_smooth(method = "loess", se = FALSE, colour = "#5a78c8", linewidth = 0.8) +
+  labs(x = "Fitted values", y = "Residuals",
+       title = "Residuals vs fitted values: U-shaped pattern") +
+  theme_minimal()
+```
+
+If the residuals are not linear, you have misspecified your model. Non-Linearity is a problem, because then your variables are biased. Most of the time, we speak of an "omitted variable bias". That means, you have missed some important variables in your model, that influence the relationship between the independent variables (= x-variables) and the dependent variable (= y-variable). Another option is that you used the wrong model type, that is for example you used an OLS-model for a y-variable that is not normally distributed and therefore you should have used another model type.
+
+We had one example of non-linearity already above: if we would not include `agesq` but only `age` in our model, we would not capture the quadratic relationship between age and income, therefore this would have led to an omitted-variable bias.
+
+### Our model
+
+So let's look at heteroskedasticity and linearity in our model (`m1`). Of course, since we have a multivariate regression (aka a regression with multiple x-variables) we cannot do an x-y plot. But we can plot fitted values and residuals against each other. First, we need to extract the fitted values and the residuals, and then we can make a ggplot.
+
+```{r}
 lin <- data.frame(residuals = residuals(m1),
                   fitted = fitted(m1))
+
 ggplot(lin, aes(x = fitted, y = residuals)) +
-  geom_point() +
+  geom_point(alpha = 0.1) +
   geom_smooth(color = "slateblue2") +
   theme_minimal() +
   ylab("Residuals") +
   xlab("Fitted values") +
   labs(title = "Linearity and Heteroskedasticity")
+```
 
+As you can see in the plot, there is heteroskedasticity in our model. For very high fitted values, the spread in the residuals gets larger. That can be expected for income data. This is not a problem, since we use the survey design which has heteroskedasticity-robust standard errors.
+
+However, our residuals are not linearly distributed and this is a problem. We probably have both, the wrong model type and omitted variables. Some of the fitted values (aka predictions) are lower than 0, and of course for them the residuals are then larger than 0. Remember, that residuals are the difference between observed values and fitted values. Since we restrict our sample to persons with incomes larger than 0, the residuals of observations where the predictions are lower than zero must be positive. Maybe it would be better to choose a model type where predictions cannot be lower than 0 (for example poisson distribution). The curvature in the fitted line also points towards omitted variables.
+
+There is a test for heteroskedasticity, the Breusch-Pagan test. The test is significant, meaning that we have heteroskedasticity in the data.
+
+```{r}
 lmtest::bptest(m1)
-
 ```
 
 ## Normality
+
+Normality means that residuals follow a normal distribution. This once again does not influence the estimates, but the standard errors. If residuals do not follow a normal distribution but have a higher standard deviation, then also our standard errors are underestimated and consequently significance is overestimated. If normality is violated, you need more conservative standard errors or - even better - a higher sample size.
+
+So, let's look at the distribution of our residuals:
 
 ```{r}
 ggplot(lin, aes(x = residuals)) +
@@ -535,48 +839,85 @@ ggplot(lin, aes(x = residuals)) +
                 color = "grey30", linetype = "dashed", size = 1.5) +
   theme_minimal() +
   labs(title = "Distribution of residuals")
-
-# another plot possibility
-qqnorm(residuals(m1))
-qqline(residuals(m1), col = "red")
-
-hist(residuals(m1), breaks = 40, col = "gray")
-
 ```
 
+The dotted line is the normal distribution and the solid, purple line is our actual distribution of residuals. This looks pretty good, our estimates are even more precise than we would assume with a simple normal distribution. We can see this higher precision since the density at 0 is higher than the normal distribution would be and the density function is more narrow. We have a sample size of 5,100 observations, so this is to be expected. With respect to our estimates, this gives us confidence that the variables we find significant are actually significant.
+
 ## Autocorrelation
+
+Autocorrelation (sometimes called serial correlation) means that the residuals are correlated with each other. If the error terms are correlated with each other, the standard errors may be underestimated and significance is overestimated.
+
+Autocorrelation typically occurs when some variables might be missing in a regression. For example, if in one region something is going on that influences all the incomes in this region but you don't account for it, then the error terms (in this region) are correlated with each other. Another option may be that within households the observations are correlated with each other, so you have to account for this. We already did this above, when constructing our surveydesign object, where we stated that our observations are nested within households.
+
+Another case where there is autocorrelation is in case you have specified a wrong functional form. If you look at the images above, where the linearity assumption was violated, the error terms are also autocorrelated.
+
+To test for autocorrelation, we can take the Breusch-Godfrey test.
 
 ```{r}
 lmtest::bgtest(m1, order = 1)
 
-summary(m1)
-
 ```
+
+The test is significant, so there is some autocorrelation in our data. However, in our case we do not have to worry about it, since our sample size is so large. With 5,100 observations we basically do not have to worry about imprecise estimates.
 
 ## Mulitcollinearity
 
+Mutlicollinearity occurs when two x variables are highly correlated with each other. If that is the case, the estimates do get "unstable" meaning, that we cannot interpret them separately from each other.
+
+In our case, there is one variable where we definitely have mutlicollinearity: `age` and `agesq`. We cannot interpret them separately. The same goes for variables included in interaction terms, these always have to interpreted together.
+
+We can check multicollinearity by calcualting the "variance inflation factor", which can be done by using the `vif` function from the `car` package. In general, vif-factors should not be higher than \~4 (but you can be a bit lenient with it).
+
 ```{r}
 car::vif(m1)
+```
 
+Here, of course `age` and `agesq` are correlated. We do not need to worry about it.
+
+What about `birthcountry` and `citizenship`? What if we include both in the regression?
+
+```{r}
 m2 = svyglm(empinc ~ female + age + agesq +
               educ_fct + selfemp_fct +
               emphours + birthcountry + citizenship,
             design = des)
-car::vif(m2)
 
+car::vif(m2)
 ```
+
+There is some multicollinearity between `birthcountry` and `citizenship` but it is not too worrying. Above, I decided to not put both in the regression but if we did, it should also be ok.
 
 ## Influence/Outliers
 
+Finally, we check for outliers. That means no single observation should exert more influence than others. We check for that graphically, by plotting cook's distance.
+
 ```{r}
 plot(cooks.distance(m1))
+```
 
+In the plot, you can see that there are three observations, that have higher influence than the others. Which ones?
+
+```{r}
 which(cooks.distance(m1) > 0.05)
 ```
 
+The sensible thing would now be to look at the full data and see what is different in these outliers. Because outliers can give us valuable information, for example on which variables might be missing in the regression.
+
+Alternatively, we can just exclude the observations in rows $1445$, $3884$, and $4351$ by deleting them from the sample or giving them a weight of 0. Then, run the regression again and check that now there are no outliers any more.
+
 # Make it better
 
-## log income
+We have found some problems with our OLS regression, most importantly with the linearity. So here are some quick ways to make it better.
+
+An option we are not considering here is to add more variables. In our case this would be necessary, since we likely have some omitted variables (e.g. region, occupation). Also, for income we should probably run the models separately for men and women, since income dynamics vary a lot by gender. We are not doing this now.
+
+Two options we explore are:
+
+- using log income as target variable: Income is heavily right skewed, so it may be more sensible to use logarithmized income as our y-variable.
+
+- changing the functional form: We excluded incomes below 0 from our sample. So we want no predictions below 0. So we may change our functional form to estimate a poisson (or quasipoisson) count model.
+
+## Log income
 
 ```{r}
 m2 = svyglm(loginc ~ female + age + agesq +
