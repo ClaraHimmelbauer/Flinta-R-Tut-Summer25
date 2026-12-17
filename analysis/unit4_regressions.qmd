@@ -634,18 +634,18 @@ Linearity means that we want no significant relationship between the fitted valu
 set.seed(42)
 
 n <- 30
-df <- tibble(
+dfx <- tibble(
   x = runif(n, 0, 10),
   y = 2 + 1.5 * x + rnorm(n, sd = 2)
 )
 
-m <- lm(y ~ x, data = df)
+m <- lm(y ~ x, data = dfx)
 
-df <- df |>
+dfx <- dfx |>
   mutate(fitted = fitted(m),
          resid  = resid(m))
 
-ggplot(df, aes(x = x, y = y)) +
+ggplot(dfx, aes(x = x, y = y)) +
   # residuals: vertical segments from the fitted value to the observation
   geom_segment(aes(xend = x, yend = fitted, colour = "Residuals"),
                linewidth = 0.6) +
@@ -674,7 +674,7 @@ We can extract the fitted values and their residuals and plot them as well. This
 #| echo: false
 
 
-ggplot(df, aes(x = fitted, y = resid)) +
+ggplot(dfx, aes(x = fitted, y = resid)) +
   geom_hline(yintercept = 0, linetype = "dashed") +
   geom_point(colour = "#d7b772", alpha = 1) +
   labs(x = "Fitted values", y = "Residuals",
@@ -692,19 +692,19 @@ The plot below shows heteroskedasticity, that is that residuals increase with y.
 #| echo: false
 
 n <- 150
-df <- tibble(
+dfx <- tibble(
   x = runif(n, 0, 10),
   y = 2 + 1.5 * x + rnorm(n, sd = 0.3 + 0.6 * x)
 )
 
-m <- lm(y ~ x, data = df)
+m <- lm(y ~ x, data = dfx)
 
-df <- df |>
+dfx <- dfx |>
   mutate(fitted = fitted(m),
          resid  = resid(m))
 
 # 3. Fitted values and residuals
-ggplot(df, aes(x = x, y = y)) +
+ggplot(dfx, aes(x = x, y = y)) +
   geom_segment(aes(xend = x, yend = fitted, colour = "Residuals"),
                linewidth = 0.4, alpha = 0.8) +
   geom_line(aes(y = fitted), colour = "grey", linewidth = 0.8) +
@@ -728,7 +728,7 @@ We can also show this with a residual plot.
 ```{r}
 #| echo: false
 
-ggplot(df, aes(x = fitted, y = resid)) +
+ggplot(dfx, aes(x = fitted, y = resid)) +
   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
   geom_point(colour = "#d7b772", alpha = 0.8) +
   labs(x = "Fitted values", y = "Residuals",
@@ -749,20 +749,20 @@ set.seed(42)
 
 # 1. Simulate data with a quadratic true relationship
 n <- 150
-df <- tibble(
+dfx <- tibble(
   x = runif(n, 0, 10),
   y = 2 + 0.5 * x^2 + rnorm(n, sd = 1.5)   # rises from about 2 to about 17
 )
 
 # 2. Fit a (misspecified) linear model
-m <- lm(y ~ x, data = df)
+m <- lm(y ~ x, data = dfx)
 
-df <- df |>
+dfx <- dfx |>
   mutate(fitted = fitted(m),
          resid  = resid(m))
 
 # 3. Observed values, fitted values and residuals
-ggplot(df, aes(x = x, y = y)) +
+ggplot(dfx, aes(x = x, y = y)) +
   geom_segment(aes(xend = x, yend = fitted, colour = "Residuals"),
                linewidth = 0.4, alpha = 0.8) +
   geom_line(aes(y = fitted), colour = "#5a78c8", linewidth = 0.8) +
@@ -783,7 +783,7 @@ ggplot(df, aes(x = x, y = y)) +
 ```{r}
 #| echo: false
 
-ggplot(df, aes(x = fitted, y = resid)) +
+ggplot(dfx, aes(x = fitted, y = resid)) +
   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +
   geom_point(colour = "#d7b772", alpha = 0.8) +
   geom_smooth(method = "loess", se = FALSE, colour = "#5a78c8", linewidth = 0.8) +
@@ -919,22 +919,66 @@ Two options we explore are:
 
 ## Log income
 
+Income is very right skewed, meaning that most people have a lower than average income and just a few persons have very high incomes, which then distorts the average. This may distort results, if these very high incomes also have a high influence.
+
+A way to deal with the right-skewedness of income is to logarithmize the variable. Taking the log can only be done for values larger than 0 (remember that we restricted our sample to incomes higher tan 0).
+
+When you have a logarithmized variable, its interpretation changes from absolute values to percentages. Let's estimate the model on the logarithmized variable and then interpret it.
+
 ```{r}
 m2 = svyglm(loginc ~ female + age + agesq +
               educ_fct + selfemp_fct +
               emphours + birthcountry,
             design = des)
 summary(m2)
-
-# des = update(des, logemphours = log(df$emphours))
-# m3 = svyglm(empinc ~ female + age + agesq +
-#               educ_fct + selfemp_fct +
-#               logemphours + birthcountry,
-#             design = des)
-# summary(m3)
 ```
 
-does it solve the linearity problem?
+As you can see, the estimates here are different. Interpretation changes. The `female` dummy can now be interpreted as: Women earn 18.9% less than men. As you can see, also `birthocountryEU` now is significant. Persons from EU countries on average earn 17.5% less than persons from Austria.
+
+### Types of logarithmized OLS models
+
+The model we have above is a `log-level` model, meaning that the y variable is a log variable while all x variables are still level variables.
+
+We can also make a `level-log` model if we logarithmize variables on the x-side, here we take employment hours. Here again, the interpretation changes, but on the other side. If employment hours increase by 1%, income increases by € 150.59.
+
+```{r}
+des = update(des, logemphours = log(df$emphours))
+m3 = svyglm(empinc ~ female + age + agesq +
+              educ_fct + selfemp_fct +
+              logemphours + birthcountry,
+            design = des)
+summary(m3)
+```
+
+Finally, there are `log-log` levels, where both sides have to be interpreted as percentages. In economics, these double-percentage change is also called "elasticity". In the following model, an increase in employment hours of 1% increases income by 0.8%.
+
+```{r}
+m4 = svyglm(loginc ~ female + age + agesq +
+              educ_fct + selfemp_fct +
+              logemphours + birthcountry,
+            design = des)
+summary(m4)
+```
+
+### Does it make the model better?
+
+Back to m2, where only income (i.e. the y variable) is logarithmic. Is it better than the original level-level version m1?
+
+First of all, there is no clear answer, we cannot compare the models directly, as we did above, because our y variable changes. So what does theory say? Theory says that usually logarithmized income makes more sense.
+
+There is the PE-test that tests whether the log model is better. There are two rows and test statistics.
+
+- In the first row, we test whether the logarithmic model is better than the non-logarithmic model. Here the test is significant, meaning that the log model is better
+
+- In the second row, the test checks whether the non-logarithmic model is better than the logarithmic model. The test is not significant, meaning that the non-logarithmic model is not better than the log model.
+
+```{r}
+lmtest::petest(m1, m2)
+```
+
+So yes, in our case, the log model is better.
+
+The next question is, whether it solves our linearity problem?
 
 ```{r}
 lin <- data.frame(residuals = residuals(m2),
@@ -946,19 +990,11 @@ ggplot(lin, aes(x = fitted, y = residuals)) +
   ylab("Residuals") +
   xlab("Fitted values") +
   labs(title = "Linearity and Heteroskedasticity")
-
-ggplot(lin, aes(x = residuals)) +
-  geom_histogram(aes(y = ..density..), fill = "grey") +
-  geom_density(color = "slateblue", linewidth = 2) +
-  stat_function(fun = dnorm,
-                args = list(mean = 0,
-                            sd = sd(lin$residuals)),
-                color = "grey30", linetype = "dashed", size = 1.5) +
-  theme_minimal() +
-  labs(title = "Distribution of residuals")
 ```
 
-## Funcitonal form
+As you can see in the plot, the linearity problem still persists, since the fitted line is not smooth (as it should be). We therefore either have omitted variables (very likely, but we are not going to solve this now), or the wrong functional form (which we look at next).
+
+## Functional Form
 
 ```{r}
 des = update(des, fullinc = round(empinc, 0))
