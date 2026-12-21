@@ -996,16 +996,59 @@ As you can see in the plot, the linearity problem still persists, since the fitt
 
 ## Functional Form
 
+One reason for our linearity problem might have been the functional form. In a simple OLS model, we assume a linear relationship between x and y. Put differently, we estimate a straight line through data where the relationship would actually be curved.
+
+There are many other econometric models (often summarized as GLM = generalized linear model), where we assume a more complex relationship between x and y. Below, we estimate a so-called "count" model. In OLS, the underlying distribution is assumed to be a normal distribution. In the following model we assume a quasi-poisson distribution (which is like a poisson distribution with larger standard deviation).
+
+Count models can be estimated for *non-negative, full numbers*. The *non-negative* property is what interests us here, because then also our fitted values (i.e. estimates) will all be larger than 0 - and that's what we want because we excluded all incomes that are lower than zero from the regression. The *full numbers* means that we cannot have income with decimal numbers and not log income. Therefore, before estimating the model in the code below, we round income to full numbers.
+
 ```{r}
 des = update(des, fullinc = round(empinc, 0))
 
-m2 = svyglm(fullinc ~ female + age + agesq +
-              educ_fct + selfemp_fct +
-              emphours + birthcountry,
-            design = des,
-            family = quasipoisson())
+m2 <- svyglm(fullinc ~ female + age + I(age^2) +
+               educ_fct + selfemp_fct + emphours + birthcountry,
+             design = des, family = quasipoisson())
 summary(m2)
 ```
+
+### Interpretation
+
+Interpreting the results for non-linear models gets complicated, because the change that in y after a change in x (i.e. the marginal effect of x on y) does not only depend on the level of one x, but also on the level of all other covariates. While in OLS we had a constant marginal effect for all linear terms that equals the estimator, in more complex models this is not the case.
+
+::: callout-note
+Note, that in our linear model we already hat one non-linear term, namely $agesq$agesq. For the interpretation of the marginal effect of age, we had to take both age and agesq into account and we had to think about our "starting level", that is the marginal effect of age on income depended on the level of age. In our quasipoission model, we have the same, but here the effect of e.g. age on income does not only depend on the level of age, but also on the level of all other x-variables.
+:::
+
+To interpret the results of non-linear regressions, we use Average Marginal Effects (AMEs). AMEs show the average change in y, after a one-unit increase in x, all other variables held at constant values. Since this change depends on the level at which all other variables are held constant, we need to set a level at which all other variables are held constant. The function below automatically picks the "observed values approach", meaning that for every person the AMEs is calculated with their given characteristics and after that the function averages across all AMEs.
+
+```{r}
+library(marginaleffects)
+
+ame <- avg_slopes(m2)    # AMEs for all variables
+ame
+```
+
+So how to interpret this? Being one year older on average increases income by € 399. Persons born in EU-countries on average earn € 1,510 less than persons born in Austria, but this is not significant (see the p-value).
+
+As a next step, to present your results, you can plot the AMEs in a coefficent plot, just as we did above with our OLS results.
+
+How do the AMEs of the quasipoisson model compare to the estimates of the original OLS model? If you have estimated stable relationships, they should be more or less the same and also the significance levels should not be too different. If we take one more look at the summary of the initial model, you can see that estimates are not so different. For example, for birthcountryEU we have an AME of -1,510 and an OLS-estimator of -1,698. That is a good match and speaks for the stability of the observed effects.
+
+```{r}
+summary(m1)
+```
+
+One last note on interpretation of non-linear GLMs: many people use so-called "odds-ratios" to present results. Here's the definition of it, but no worries if you don't understand it:
+
+- An odds-ratio is defined as the ratio of the odds of an outcome occurring in one group to the odds of it occurring in another group.
+
+- The odds are the probability that an outcome occurs divided by the probability that it does not occur.
+
+So basically the odds ratio is the ratio of a ratio and nobody has any intuition of what it actually means and how to interpret it. It's way easier and simpler to use AMEs, because they have a nice and easy interpretation. Please don't use odds ratios, after all the years that I have worked with linear models, I never understood what they mean.
+
+### Does it make the model better?
+
+Does estimating a poission regression solve our linearity problem? Let's make the residual plots again. And it looks very good:
 
 ```{r}
 lin <- data.frame(residuals = residuals(m2),
@@ -1027,21 +1070,4 @@ ggplot(lin, aes(x = residuals)) +
                 color = "grey30", linetype = "dashed", size = 1.5) +
   theme_minimal() +
   labs(title = "Distribution of residuals")
-```
-
-average marginal effects for interpretation
-
-```{r}
-m2 <- svyglm(fullinc ~ female + age + I(age^2) +
-               educ_fct + selfemp_fct + emphours + birthcountry,
-             design = des, family = quasipoisson())
-
-library(marginaleffects)
-
-ame <- avg_slopes(m2)    # AMEs for all variables
-ame
-```
-
-```{r}
-summary(m1)
 ```
